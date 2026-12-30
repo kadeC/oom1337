@@ -1,0 +1,30 @@
+{
+  "name": "oom1337",
+  "main": "worker.js",
+  "compatibility_date": "2026-12-30",
+  "observability": {
+    "enabled": true,
+    "traces": {
+      "enabled": true
+    }
+  },
+  "routes": [
+    {
+      "pattern": "oom1337.kaderade.com",
+      "custom_domain": true
+    }
+  ],
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS",
+    "html_handling": "auto-trailing-slash",
+    "not_found_handling": "none"
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "oom1337-scores",
+      "database_id": "6465ae25-ed8e-4bfb-8860-af6d827ddffd"
+    }
+  ]
+}
