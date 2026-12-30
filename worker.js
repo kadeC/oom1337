@@ -3,6 +3,8 @@
 const ALLOWED_SECTORS = new Set(['SEC-01', 'SEC-02', 'SEC-03', 'SEC-04', 'SEC-05']);
 const MAX_SCORE = 50_000_000;
 const TOP_LIMIT = 8;
+const UPSTREAM_HTML_URL =
+  'https://raw.githubusercontent.com/kadeC/oom1337/main/public/index.html';
 
 function jsonResponse(data, status = 200) {
   return new Response(JSON.stringify(data), {
@@ -43,8 +45,54 @@ async function getTopScores(db) {
   return results || [];
 }
 
+async function serveGameHtml(request, env, ctx) {
+  // Primary path when deployed via wrangler with Workers Assets bound
+  if (env.ASSETS) {
+    const res = await env.ASSETS.fetch(request);
+    const headers = new Headers(res.headers);
+    headers.set('Cache-Control', 'no-cache');
+    return new Response(res.body, { status: res.status, headers });
+  }
+
+  // Edge-cached fallback serving public/index.html directly from the GitHub repo
+  const cache = caches.default;
+  const cacheKey = new Request(UPSTREAM_HTML_URL, { method: 'GET' });
+  const cached = await cache.match(cacheKey);
+  if (cached) {
+    const headers = new Headers(cached.headers);
+    headers.set('Cache-Control', 'no-cache');
+    return new Response(cached.body, { status: 200, headers });
+  }
+
+  const upstream = await fetch(UPSTREAM_HTML_URL, {
+    headers: { 'User-Agent': 'oom1337-cloudflare-worker' },
+  });
+  if (!upstream.ok) {
+    console.error(JSON.stringify({ event: 'upstream_html_error', status: upstream.status }));
+    return new Response('503 Service Unavailable — Cold Aisle HTML unreachable', {
+      status: 503,
+      headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+    });
+  }
+
+  const [forCache, forClient] = upstream.body.tee();
+  const cacheHeaders = new Headers({
+    'Content-Type': 'text/html; charset=utf-8',
+    'Cache-Control': 'public, max-age=300',
+  });
+  ctx.waitUntil(cache.put(cacheKey, new Response(forCache, { status: 200, headers: cacheHeaders })));
+
+  return new Response(forClient, {
+    status: 200,
+    headers: {
+      'Content-Type': 'text/html; charset=utf-8',
+      'Cache-Control': 'no-cache',
+    },
+  });
+}
+
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
 
     // Global cross-device leaderboard API (Cloudflare D1)
@@ -127,13 +175,14 @@ export default {
       return jsonResponse({ ok: false, error: 'Method not allowed' }, 405);
     }
 
-    // Serve static game assets with HTML revalidation
-    const res = await env.ASSETS.fetch(request);
     if (url.pathname === '/' || url.pathname === '/index.html') {
-      const headers = new Headers(res.headers);
-      headers.set('Cache-Control', 'no-cache');
-      return new Response(res.body, { status: res.status, headers });
+      return serveGameHtml(request, env, ctx);
     }
-    return res;
+
+    if (env.ASSETS) {
+      return env.ASSETS.fetch(request);
+    }
+
+    return new Response('404 Not Found', { status: 404 });
   },
 };
